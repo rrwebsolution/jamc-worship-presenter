@@ -554,16 +554,18 @@ public final class CameraManager {
         if (name == null) {
             return;
         }
-        Format now = new Format(size, fps);
+        // a saved "Auto" comes back as "" ("@" in settings): FFmpeg refused "-video_size ''" on every open, which
+        // cost a second per open and kept the camera out of the Auto 1080p-too-slow fallback
+        Format now = new Format(size == null || size.isBlank() ? null : size.strip(), fps);
         Format old = requested.put(name, now);
-        if (now.equals(old) || (old == null && size == null && fps == 0)) {
+        if (now.equals(old) || (old == null && now.size() == null && fps == 0)) {
             return;
         }
         working.remove(name);
         Session s = sessions.remove(name);
         if (s != null) {
             release(name, s.feed); // reopened with the new format on the next frame request
-            log.info("Camera {} restarting at {} / {} fps", name, size == null ? "Auto" : size, fps == 0 ? "default" : fps);
+            log.info("Camera {} restarting at {} / {} fps", name, now.size() == null ? "Auto" : now.size(), fps == 0 ? "default" : fps);
         }
     }
 

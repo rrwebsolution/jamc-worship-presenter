@@ -166,6 +166,13 @@ final class DirectCamera implements CameraManager.Feed {
      * 1.17 s late for good, 8 MB 0.1 s extra, 2 pictures sometimes 0.07 s extra, 1.1 pictures nothing extra
      * (3-27 ms from FFmpeg to the reader, the same as before the hiccup, in 4 of 5 runs; one picture in the fifth)
      * and never "buffer too full" in 30 s. A 64-minute Sunday recording on Facebook drifted exactly this way.
+     *
+     * <p>But 1.1 pictures is too small for an Iriun phone over WiFi: it hands over its pictures in PAIRS (the
+     * second less than 20 ms after the first), and DirectShow threw the second one away whenever both did not fit
+     * ("real-time buffer too full, frame dropped"). Measured 2026-11-30 on Iriun 1080p, 20 s each: 1.1 pictures
+     * gave 12.6 a second with 54 dropped, 1.5 gave 13.1 with 44 dropped, 2.0 and 2.2 gave 15.2 with none. Losing
+     * every other second picture made recordings and the livestream stutter and freeze while Iriun's own window
+     * stayed smooth. So the room is a pair plus a little: at most one picture (~33 ms) later than before.
      */
     static long realTimeBuffer(String size, boolean compressedPictures) {
         long pixels = 1920L * 1080;
@@ -180,7 +187,7 @@ final class DirectCamera implements CameraManager.Feed {
         if (compressedPictures) {
             return Math.max(256L << 10, pixels / 2); // an MJPEG picture is about a tenth of a raw one: ~3-5 pictures
         }
-        return Math.max(1L << 20, Math.min(64L << 20, pixels * 2 * 11 / 10)); // 1.1 raw YUY2 pictures
+        return Math.max(1L << 20, Math.min(64L << 20, pixels * 2 * 22 / 10)); // 2.2 raw YUY2 pictures (a pair)
     }
 
     private static final Pattern INPUT_CODEC = Pattern.compile("Stream #0:0.*Video: (mjpeg|h264|hevc)\\b");

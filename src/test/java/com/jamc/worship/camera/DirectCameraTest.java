@@ -18,7 +18,7 @@ class DirectCameraTest {
         assertTrue(cmd.contains("-fflags nobuffer"), cmd);
         assertTrue(cmd.contains("-video_size 1280x720 -framerate 30"), cmd);
         assertTrue(cmd.contains("-pixel_format yuyv422"), "true colors on Iriun: " + cmd);
-        assertTrue(cmd.contains("-rtbufsize 2027520"), "1 picture waiting at most, no long camera delay: " + cmd);
+        assertTrue(cmd.contains("-rtbufsize 4055040"), "a pair of pictures waiting at most (Iriun), no long camera delay: " + cmd);
         assertTrue(cmd.contains("-fps_mode vfr"), "no invented copies after a hiccup: " + cmd);
         assertTrue(cmd.endsWith("-i video=Iriun Webcam -an -vf " + DirectCamera.UP_TO_1080 + " -fps_mode vfr -f rawvideo -pix_fmt bgra pipe:1"), cmd);
     }
@@ -46,9 +46,9 @@ class DirectCameraTest {
 
     @Test
     void cameraWaitingRoomHoldsOnlyAFewPictures() {
-        assertEquals(1280L * 720 * 2 * 11 / 10, DirectCamera.realTimeBuffer("1280x720", false));
-        assertEquals(1920L * 1080 * 2 * 11 / 10, DirectCamera.realTimeBuffer("1920x1080", false));
-        assertEquals(1920L * 1080 * 2 * 11 / 10, DirectCamera.realTimeBuffer(null, false));
+        assertEquals(1280L * 720 * 2 * 22 / 10, DirectCamera.realTimeBuffer("1280x720", false));
+        assertEquals(1920L * 1080 * 2 * 22 / 10, DirectCamera.realTimeBuffer("1920x1080", false));
+        assertEquals(1920L * 1080 * 2 * 22 / 10, DirectCamera.realTimeBuffer(null, false));
         assertEquals(1L << 20, DirectCamera.realTimeBuffer("320x240", false));
         assertEquals(64L << 20, DirectCamera.realTimeBuffer("7680x4320", false));
         assertEquals(1920L * 1080 / 2, DirectCamera.realTimeBuffer("1920x1080", true));

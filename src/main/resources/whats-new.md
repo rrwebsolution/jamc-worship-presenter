@@ -6,8 +6,6 @@
   Format: "## Heading", "- item", **bold**, `code`.
 -->
 
-## Lyrics cards: a color for each section
-- Every kind of section has its own color: **Verse blue, Pre-Chorus purple, Chorus orange, Bridge green, Intro teal, Outro / Ending yellow, Tag and others pink**.
-- The color is on the **section badge** and on the **line at the left of each card**, so the next cards of a verse or chorus (the ones without a label) still show which section they belong to.
-- Same in the **Lyrics & Slides** cards and the **slide cards** below the monitors. A LIVE card's line is still red.
-- On a narrow card the **LIVE / PREVIEW** badge shrinks to ● / ▶ so the section name is shown in full.
+## Iriun camera: no more freezing in recordings and the livestream
+- An **Iriun phone camera** sends its pictures two at a time. LiveCat had room for only one, so about every other second picture was thrown away and the recording and livestream looked choppy or frozen while Iriun's own window stayed smooth. Now **every picture the phone sends is used** (measured: 11 to 15 new pictures a second in a recording).
+- A camera set to **Auto** resolution now opens right away (before, it failed once on every start), and drops to 720p by itself when the phone is too slow at 1080p.
