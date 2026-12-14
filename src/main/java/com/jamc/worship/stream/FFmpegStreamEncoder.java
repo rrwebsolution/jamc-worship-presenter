@@ -385,6 +385,11 @@ public final class FFmpegStreamEncoder implements ProgramFrameTap.Sink, StreamEn
                     }
                 }
                 log.warn("ffmpeg ({}): {}", target, clean);
+                if (clean.contains("FIFO queue full")) {
+                    log.warn("Livestream: the internet upload stayed slower than {} kbps for over {} s; "
+                            + "a few seconds of the live were skipped. A lower bitrate gives more room.",
+                            settings.videoKbps(), QUEUE_SECONDS);
+                }
             }
         } catch (IOException e) {
             log.debug("{} error stream closed", target);
@@ -527,12 +532,24 @@ public final class FFmpegStreamEncoder implements ProgramFrameTap.Sink, StreamEn
             // the distance to the platform caps a stream near 3 Mbit/s however fast the internet is (a 6000 kbps
             // stream to Facebook came out at 2-3 Mbit/s with most frames lost, the choppy stream)
             // The fifo keeps the encoder away from the network: a slow moment no longer holds up the picture and the sound
-            // (which is what made the stream choppy and out of sync); what cannot be sent in time is dropped.
+            // (which is what made the stream choppy and out of sync). When its queue is full FFmpeg throws ALL of it
+            // away and waits for the next key frame: with 300 packets (~4 s) every short upload dip became a ~4 s
+            // hole (picture frozen, sound gone), 23 of them in one 2-hour Facebook live. The queue now holds
+            // QUEUE_SECONDS, so a dip is sent a little late instead and the stream catches up afterwards.
             c.addAll(List.of("-bf", "0", "-flags", "+global_header", "-f", "fifo", "-fifo_format", "flv",
                     "-format_opts", "flvflags=no_duration_filesize:send_buffer_size=1048576",
-                    "-queue_size", "300", "-drop_pkts_on_overflow", "1", "-attempt_recovery", "0", destination));
+                    "-queue_size", String.valueOf(queuePackets(s.fps())), "-drop_pkts_on_overflow", "1",
+                    "-attempt_recovery", "0", destination));
         }
         return c;
+    }
+
+    /** Seconds of livestream the send queue can hold while the upload is slower than the stream. */
+    static final int QUEUE_SECONDS = 15;
+
+    /** Packets in {@link #QUEUE_SECONDS}: one per picture plus about 47 AAC packets a second (48 kHz, 1024 each). */
+    static int queuePackets(int fps) {
+        return QUEUE_SECONDS * (fps + 47);
     }
 
     private static List<String> videoCodec(String encoder, StreamSettings s) {

@@ -286,6 +286,10 @@ class StreamFoundationTest {
         List<String> cmd = FFmpegStreamEncoder.command("ffmpeg", s, "libx264", FFmpegStreamEncoder.Target.STREAM, "rtmps://x/k");
         assertEquals("rtmps://x/k", cmd.getLast());
         assertEquals("flv", cmd.get(cmd.indexOf("-fifo_format") + 1));
+        // the send queue holds ~15 s: a 300-packet (~4 s) queue turned every short upload dip into a 4 s hole
+        int queue = Integer.parseInt(cmd.get(cmd.indexOf("-queue_size") + 1));
+        assertEquals(FFmpegStreamEncoder.queuePackets(s.fps()), queue);
+        assertTrue(queue >= 15 * (s.fps() + 47), "at least 15 s of pictures + AAC packets");
         assertTrue(StreamManager.explainStreamError("Error number -138 occurred").contains("Cannot reach"));
         assertTrue(StreamManager.explainStreamError("rtmps://x/•••: I/O error").contains("stream key"));
     }
