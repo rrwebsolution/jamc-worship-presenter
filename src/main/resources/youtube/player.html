@@ -19,9 +19,16 @@ var wantLoop = q.get('loop') === '1';
 // what the app asked for: YouTube mutes autoplaying videos on its own, so this is re-applied while playing
 var wantMuted = q.get('muted') === '1';
 var wantVolume = parseInt(q.get('volume') || '100', 10);
+// where a reloaded player goes on from (the app reloads the page after a YouTube error or a stall)
+var startAt = parseInt(q.get('start') || '0', 10) || 0;
 var player = null, ready = false, pending = [];
 // UP NEXT: after the first video the player continues with YouTube's own Mix for it (like youtube.com autoplay)
 var upNext = false;
+// what the app last asked for ('play', 'pause', 'stop'): YouTube ignores a playVideo() sent while a video is still
+// being cued (PLAY right after selecting it), so the tick below asks again until it really plays
+var intent = null, intentAt = 0;
+function want(i) { intent = i; intentAt = Date.now(); }
+if (q.get('autoplay') === '1') { want('play'); }
 
 function send(o) { console.log('JAMC:' + JSON.stringify(o)); }
 
@@ -31,13 +38,14 @@ window.jamc = {
   load: function (id, autoplay) {
     videoId = id;
     upNext = false; // a new video starts on its own again
+    want(autoplay ? 'play' : null);
     call(function () { autoplay ? player.loadVideoById(id) : player.cueVideoById(id); });
   },
-  play: function () { call(function () { player.playVideo(); }); },
-  pause: function () { call(function () { player.pauseVideo(); }); },
+  play: function () { want('play'); call(function () { player.playVideo(); }); },
+  pause: function () { want('pause'); call(function () { player.pauseVideo(); }); },
   // STOP never starts a video: YouTube's seekTo() PLAYS a video that is only cued (selected, never played), so
   // leaving the Videos page started it. Stop = the same video cued again at 0:00 (paused, its thumbnail shown).
-  stop: function () { call(function () { cueAt(0); }); },
+  stop: function () { want('stop'); call(function () { cueAt(0); }); },
   // a seek on a video that is not playing or paused (cued / not started / ended) stays still too
   seek: function (sec) { call(function () { if (idle()) { cueAt(sec); } else { player.seekTo(sec, true); } }); },
   volume: function (v) { wantVolume = v; call(function () { player.setVolume(v); }); },
@@ -46,9 +54,13 @@ window.jamc = {
   // continue with YouTube's Mix of this video, from the video after it; YouTube then moves on by itself
   upNext: function (id) {
     upNext = true;
+    want('play');
     call(function () { player.loadPlaylist({list: 'RD' + id, listType: 'playlist', index: 1}); });
   }
 };
+// window.jamc exists now: the app holds its commands until this message (a command sent earlier was lost with
+// "jamc is not defined", so a PLAY pressed while the page was still loading did nothing)
+send({e: 'boot'});
 
 /** True when the video is not playing, buffering or paused: seekTo() would START it from here. */
 function idle() {
@@ -75,7 +87,7 @@ function onYouTubeIframeAPIReady() {
     videoId: videoId, width: '100%', height: '100%',
     playerVars: {
       autoplay: q.get('autoplay') === '1' ? 1 : 0, controls: 0, rel: 0, playsinline: 1, iv_load_policy: 3,
-      disablekb: 1, fs: 0, cc_load_policy: 0, modestbranding: 1, origin: location.origin
+      disablekb: 1, fs: 0, start: startAt, cc_load_policy: 0, modestbranding: 1, origin: location.origin
     },
     events: {
       onReady: function () {
@@ -109,6 +121,12 @@ function onYouTubeIframeAPIReady() {
       // keep the sound as the app wants it (YouTube may have muted the autoplay)
       if (!wantMuted && player.isMuted()) { player.unMute(); player.setVolume(wantVolume); }
       if (wantMuted && !player.isMuted()) { player.mute(); }
+      // PLAY that YouTube dropped (sent while cueing): ask again, once a second, until it plays
+      var st = player.getPlayerState();
+      if (intent === 'play' && (st === -1 || st === 5 || st === 2) && Date.now() - intentAt > 1000) {
+        intentAt = Date.now();
+        player.playVideo();
+      }
       send(withNow({e: 'tick', s: player.getPlayerState(), t: player.getCurrentTime(), d: player.getDuration(),
             m: player.isMuted(), v: player.getVolume()}));
     }

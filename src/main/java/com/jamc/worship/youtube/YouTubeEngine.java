@@ -234,7 +234,8 @@ public final class YouTubeEngine {
         return a.createClient();
     }
 
-    CefClient newClient() {
+    /** @param onCrash run when the page's Chromium process dies (crash, out of memory): the player then reloads */
+    CefClient newClient(Runnable onCrash) {
         CefApp a = app;
         byte[] html = page;
         if (a == null || html == null) {
@@ -248,14 +249,20 @@ public final class YouTubeEngine {
                                                                        BoolRef disableDefault) {
                 return request.getURL().startsWith(PAGE_ORIGIN + "/player.html") ? new PageRequest(html) : null;
             }
+
+            @Override
+            public void onRenderProcessTerminated(CefBrowser browser, TerminationStatus status, int errorCode, String errorString) {
+                log.warn("YouTube player page stopped ({} {} {})", status, errorCode, errorString);
+                onCrash.run();
+            }
         });
         return client;
     }
 
-    /** The player page for a video. */
-    String playerUrl(String videoId, boolean autoplay, boolean muted, boolean loop, int volume) {
+    /** The player page for a video, starting at {@code startSeconds}. */
+    String playerUrl(String videoId, boolean autoplay, boolean muted, boolean loop, int volume, int startSeconds) {
         return PAGE_ORIGIN + "/player.html?v=" + videoId + "&autoplay=" + (autoplay ? 1 : 0)
-                + "&muted=" + (muted ? 1 : 0) + "&loop=" + (loop ? 1 : 0) + "&volume=" + volume;
+                + "&muted=" + (muted ? 1 : 0) + "&loop=" + (loop ? 1 : 0) + "&volume=" + volume + "&start=" + Math.max(0, startSeconds);
     }
 
     /** Serves the bundled player page from memory. */

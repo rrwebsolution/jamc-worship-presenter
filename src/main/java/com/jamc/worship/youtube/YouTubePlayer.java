@@ -19,6 +19,7 @@ import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferInt;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -67,6 +68,21 @@ public final class YouTubePlayer implements VideoPlayback {
     private volatile String nowId;
     private volatile String nowTitle;
     private volatile String nowChannel;
+    /** Commands sent before the page could take them (EDT only); run once the page says "boot". */
+    private final List<String> pendingJs = new ArrayList<>();
+    /** The current page defined window.jamc (EDT only). Commands sent earlier were lost: "jamc is not defined". */
+    private boolean pageBooted;
+    /** YouTube's player inside the page is ready (iframe_api loaded). */
+    private volatile boolean pageReady;
+    /** Which page the messages belong to: a reload makes the old page's late messages stale. */
+    private volatile int generation;
+    /** Automatic reloads since the video last played (shared by errors, stalls and page crashes). */
+    private int recoveries;
+    private javax.swing.Timer watchdog;
+    private long stallSince;
+    private long lastTimeSeen = -1;
+    private volatile long lastPaintAt;
+    private long pageCreatedAt;
 
     public YouTubePlayer() {
         this(1280, 720);
@@ -110,23 +126,44 @@ public final class YouTubePlayer implements VideoPlayback {
             if (released || !id.equals(videoId)) {
                 return;
             }
+            recoveries = 0;
+            stallSince = 0;
             if (browser == null) {
-                createBrowser(id, autoplay);
+                createBrowser(id, autoplay, 0);
             } else {
                 js("jamc.loop(" + loop + ");jamc.mute(" + muted + ");jamc.load('" + id + "'," + autoplay + ")");
             }
         });
     }
 
-    private void createBrowser(String id, boolean autoplay) {
+    /** On the event thread, with the engine ready. */
+    private void createBrowser(String id, boolean autoplay, int startSeconds) {
+        int gen = ++generation;
+        pageBooted = false;
+        pageReady = false;
+        pageCreatedAt = System.currentTimeMillis();
+        lastPaintAt = 0;
+        startWatchdog();
         try {
             YouTubeEngine engine = YouTubeEngine.get();
-            client = engine.newClient();
+            client = engine.newClient(() -> SwingUtilities.invokeLater(() -> {
+                if (gen == generation && !released) {
+                    recoverOrFail("the player page stopped", "The YouTube player stopped. Press PLAY to try again.");
+                }
+            }));
             client.addDisplayHandler(new CefDisplayHandlerAdapter() {
                 @Override
                 public boolean onConsoleMessage(CefBrowser b, CefSettings.LogSeverity level, String message, String source, int line) {
+                    if (gen != generation) {
+                        return true; // a page that was reloaded or closed
+                    }
                     if (message != null && message.startsWith("JAMC:")) {
-                        onMessage(message.substring(5));
+                        if (log.isTraceEnabled() && !message.contains("\"tick\"")) {
+                            log.trace("page {}", message);
+                        }
+                        onMessage(message.substring(5), gen);
+                    } else if (log.isDebugEnabled()) {
+                        log.debug("YouTube page console ({}): {} [{}:{}]", level, message, source, line);
                     }
                     return true;
                 }
@@ -137,7 +174,8 @@ public final class YouTubePlayer implements VideoPlayback {
                     return true; // a click can never open YouTube pages or ads in new windows
                 }
             });
-            browser = new HeadlessBrowser(client, engine.playerUrl(id, autoplay, muted, loop, Math.min(100, volume)), width, height);
+            browser = new HeadlessBrowser(client, engine.playerUrl(id, autoplay, muted, loop, Math.min(100, volume), startSeconds),
+                    width, height);
             browser.addOnPaintListener(this::onPaint);
             browser.createImmediately();
             browser.setWindowlessFrameRate(30);
@@ -167,13 +205,26 @@ public final class YouTubePlayer implements VideoPlayback {
         buf.duplicate().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(0, px, 0, Math.min(px.length, buf.capacity() / 4));
         back = front;
         front = img;
+        lastPaintAt = System.currentTimeMillis();
         MediaFrames.frameArrived();
     }
 
-    private void onMessage(String json) {
+    private void onMessage(String json, int gen) {
         try {
             JsonNode n = JSON.readTree(json);
             String ev = n.path("e").asText();
+            if (ev.equals("boot")) {
+                // the page can take commands now: send what was asked while it was loading
+                SwingUtilities.invokeLater(() -> {
+                    if (gen == generation && !released) {
+                        pageBooted = true;
+                        List<String> run = new ArrayList<>(pendingJs);
+                        pendingJs.clear();
+                        run.forEach(this::js);
+                    }
+                });
+                return;
+            }
             if (n.has("t")) {
                 timeMs = Math.round(n.path("t").asDouble() * 1000);
             }
@@ -200,9 +251,20 @@ public final class YouTubePlayer implements VideoPlayback {
             }
             switch (ev) {
                 case "error" -> {
-                    error = errorText(n.path("code").asInt());
-                    log.warn("YouTube player error {} for {}", n.path("code").asInt(), videoId);
-                    fireState();
+                    int code = n.path("code").asInt();
+                    log.warn("YouTube player error {} for {}", code, nowId);
+                    if (retryable(code) && !upNext) {
+                        // YouTube's errors are often passing ("An error occurred, please try again later"): a fresh
+                        // page usually plays it; the error shows only when that keeps failing
+                        SwingUtilities.invokeLater(() -> {
+                            if (gen == generation && !released) {
+                                recoverOrFail("YouTube error " + code, errorText(code), code == 101 || code == 150 ? 1 : MAX_RECOVERIES);
+                            }
+                        });
+                    } else {
+                        error = errorText(code);
+                        fireState();
+                    }
                 }
                 case "state" -> {
                     if (ytState == 1 || ytState == 2 || ytState == 0) {
@@ -213,7 +275,11 @@ public final class YouTubePlayer implements VideoPlayback {
                         SwingUtilities.invokeLater(() -> finishedListeners.forEach(Runnable::run));
                     }
                 }
-                case "ready" -> fireState();                default -> {
+                case "ready" -> {
+                    pageReady = true;
+                    fireState();
+                }
+                default -> {
                     if (before != ytState) {
                         fireState();
                     }
@@ -222,6 +288,121 @@ public final class YouTubePlayer implements VideoPlayback {
         } catch (Exception e) {
             log.debug("Unreadable YouTube player message {}", json, e);
         }
+    }
+
+    // ------------------------------------------------------------------ recovery
+
+    /** Automatic reloads before an error is shown (reset once the video plays). */
+    private static final int MAX_RECOVERIES = 2;
+    /** Playing was asked for but the video has not moved for this long: reload it. */
+    private static final long STALL_MS = 20_000;
+    /** YouTube's player never came up in the page (its script did not load): reload it. */
+    private static final long NOT_READY_MS = 15_000;
+
+    /** A wrong id (2) or a removed / private video (100) never plays; anything else may on a fresh page. */
+    static boolean retryable(int code) {
+        return code != 2 && code != 100;
+    }
+
+    private void recoverOrFail(String reason, String failText) {
+        recoverOrFail(reason, failText, MAX_RECOVERIES);
+    }
+
+    /** On the event thread: reload the page where the video was, or show {@code failText} after {@code max} reloads. */
+    private void recoverOrFail(String reason, String failText, int max) {
+        if (recoveries < max) {
+            recover(reason);
+        } else {
+            log.warn("YouTube player: {} for {} again after {} reload(s); giving up", reason, nowId, recoveries);
+            error = failText;
+            wantPlaying = null;
+            fireState();
+        }
+    }
+
+    /** On the event thread: a fresh player page for the current video, at its current time, playing if it was. */
+    private void recover(String reason) {
+        String id = nowId != null ? nowId : videoId;
+        if (released || id == null) {
+            return;
+        }
+        recoveries++;
+        int start = (int) (timeMs / 1000);
+        log.info("YouTube player: {} for {}; reloading it at {} s (try {})", reason, id, start, recoveries);
+        closeBrowser();
+        error = null;
+        ytState = -1;
+        stallSince = 0;
+        lastTimeSeen = -1;
+        wantPlaying = intendPlaying ? Boolean.TRUE : null;
+        upNext = false;
+        fireState();
+        boolean play = intendPlaying;
+        YouTubeEngine.get().whenReady(() -> {
+            if (!released && browser == null) {
+                createBrowser(id, play, start);
+            }
+        });
+    }
+
+    private void startWatchdog() {
+        if (watchdog == null) {
+            watchdog = new javax.swing.Timer(1000, e -> checkStall());
+            watchdog.start();
+        }
+    }
+
+    /**
+     * Once a second: playing was asked for, but the video does not move (a PLAY the page missed, a buffer that never
+     * fills, YouTube's player that never loaded) → reload it, like pressing PLAY again on youtube.com.
+     */
+    private void checkStall() {
+        if (released || browser == null) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (!pageReady) {
+            if (error == null && now - pageCreatedAt > NOT_READY_MS) {
+                recoverOrFail("YouTube's player did not load", "YouTube's player did not load. Check the internet connection and press PLAY.");
+            }
+            return;
+        }
+        long t = timeMs;
+        boolean moving = ytState == 1 && (t != lastTimeSeen || now - lastPaintAt < 1500); // video moves, or an ad plays
+        lastTimeSeen = t;
+        if (error != null || !intendPlaying || ytState == 0 || moving) {
+            stallSince = 0;
+            if (moving && t > 0) {
+                recoveries = 0; // it plays: a later problem may be recovered again
+            }
+            return;
+        }
+        if (stallSince == 0) {
+            stallSince = now;
+        } else if (now - stallSince > STALL_MS) {
+            recoverOrFail("the video did not move for " + STALL_MS / 1000 + " s",
+                    "The YouTube video does not play. Check the internet connection and press PLAY.");
+        }
+    }
+
+    /** On the event thread: closes the current page (the player stays usable). */
+    private void closeBrowser() {
+        generation++;
+        pageBooted = false;
+        pageReady = false;
+        pendingJs.clear();
+        try {
+            if (browser != null) {
+                browser.close(true);
+            }
+            if (client != null) {
+                client.dispose();
+            }
+        } catch (RuntimeException e) {
+            log.debug("Error closing the YouTube player", e);
+        }
+        browser = null;
+        client = null;
     }
 
     static String errorText(int code) {
@@ -290,9 +471,17 @@ public final class YouTubePlayer implements VideoPlayback {
             return;
         }
         Runnable run = () -> {
-            if (browser != null && !released) {
-                browser.executeJavaScript(code, "jamc", 0);
+            if (released) {
+                return;
             }
+            if (browser == null || !pageBooted) {
+                // the page is still loading (or not made yet): window.jamc does not exist, the command would be lost
+                if (pendingJs.size() < 64) {
+                    pendingJs.add(code);
+                }
+                return;
+            }
+            browser.executeJavaScript(code, "jamc", 0);
         };
         if (SwingUtilities.isEventDispatchThread()) {
             run.run();
@@ -308,7 +497,17 @@ public final class YouTubePlayer implements VideoPlayback {
         }
         wantPlaying = true;
         intendPlaying = true;
-        js("jamc.play()");
+        if (error != null && !upNext) {
+            // PLAY after an error tries again on a fresh page (it used to stay stuck on the error)
+            SwingUtilities.invokeLater(() -> {
+                if (error != null && !released) {
+                    recoveries = 0;
+                    recover("PLAY after an error");
+                }
+            });
+        } else {
+            js("jamc.play()");
+        }
         fireState();
     }
 
@@ -437,18 +636,11 @@ public final class YouTubePlayer implements VideoPlayback {
         }
         released = true;
         Runnable close = () -> {
-            try {
-                if (browser != null) {
-                    browser.close(true);
-                }
-                if (client != null) {
-                    client.dispose();
-                }
-            } catch (RuntimeException e) {
-                log.debug("Error closing the YouTube player", e);
+            if (watchdog != null) {
+                watchdog.stop();
+                watchdog = null;
             }
-            browser = null;
-            client = null;
+            closeBrowser();
         };
         if (SwingUtilities.isEventDispatchThread()) {
             close.run();
