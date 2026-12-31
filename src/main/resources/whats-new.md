@@ -6,6 +6,5 @@
   Format: "## Heading", "- item", **bold**, `code`.
 -->
 
-## Iriun camera: no more freezing in recordings and the livestream
-- An **Iriun phone camera** sends its pictures two at a time. LiveCat had room for only one, so about every other second picture was thrown away and the recording and livestream looked choppy or frozen while Iriun's own window stayed smooth. Now **every picture the phone sends is used** (measured: 11 to 15 new pictures a second in a recording).
-- A camera set to **Auto** resolution now opens right away (before, it failed once on every start), and drops to 720p by itself when the phone is too slow at 1080p.
+## Livestream and recording work with the newest FFmpeg
+- On a computer with **FFmpeg 9.1** (what a new install gets now), the livestream and recording stopped right away with "Option thread_queue_size … cannot be applied to input url". **Fixed**: LiveCat now works with FFmpeg 9.1 and with the earlier version.

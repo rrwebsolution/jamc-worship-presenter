@@ -27,6 +27,22 @@ class StreamFoundationTest {
         assertTrue(cmd.contains("volume@mic="), "the level can still change while recording: " + cmd);
     }
 
+    /** FFmpeg 9.1 stops at once with "cannot be applied to input url" when an input has this option. */
+    @Test
+    void noInputOptionThatNewFFmpegRefuses() {
+        for (FFmpegStreamEncoder.Target target : FFmpegStreamEncoder.Target.values()) {
+            // app sound, a microphone with its own reader, and one opened by the encoder itself
+            StreamSettings all = new StreamSettings("FACEBOOK", null, "JAMC Tagoloan", 1920, 1080, 30, 6000, 160,
+                    StreamSettings.EncoderChoice.AUTO, "Mic", 80, false, "Aux", 60, false, 100, false,
+                    StreamSettings.APP_AUDIO, 100, false);
+            List<String> cmd = FFmpegStreamEncoder.command("ffmpeg", all, "libx264", target, "out",
+                    new LoopbackAudio.Input("tcp://127.0.0.1:3", "f32le", 48000, 2), "tcp://127.0.0.1:1",
+                    java.util.Map.of("Mic", "tcp://127.0.0.1:2"));
+            assertEquals(4, java.util.Collections.frequency(cmd, "-i"), "picture and three sounds: " + cmd);
+            assertFalse(cmd.contains("-thread_queue_size"), target + ": " + cmd);
+        }
+    }
+
     @Test
     void microphoneSoundStaysOnTheClock() {
         assertEquals(0, MicAudio.silenceNeeded(48000, 48000), "on time");

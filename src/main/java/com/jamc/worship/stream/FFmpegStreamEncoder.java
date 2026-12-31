@@ -441,9 +441,10 @@ public final class FFmpegStreamEncoder implements ProgramFrameTap.Sink, StreamEn
                                 LoopbackAudio.Input appAudio, String videoInput, java.util.Map<String, String> soundInputs) {
         List<String> c = new ArrayList<>(List.of(exe, "-hide_banner", "-loglevel", "warning", "-nostats",
                 "-progress", "pipe:1"));
+        // no -thread_queue_size on any input: FFmpeg ignores it since 7.0, and 9.1 refuses to start with it
         // input 0: Program frames, stamped as they arrive: what keeps the picture in time with the sound, also when
         // the encoder falls behind for a moment. writeLoop sends them evenly, so the stamps are even too.
-        c.addAll(List.of("-thread_queue_size", "64", "-use_wallclock_as_timestamps", "1", "-probesize", "32",
+        c.addAll(List.of("-use_wallclock_as_timestamps", "1", "-probesize", "32",
                 "-analyzeduration", "0", "-f", "rawvideo",
                 "-pix_fmt", "nv12", "-video_size", s.width() + "x" + s.height(), "-framerate", String.valueOf(s.fps()),
                 "-i", videoInput));
@@ -458,7 +459,7 @@ public final class FFmpegStreamEncoder implements ProgramFrameTap.Sink, StreamEn
             String device = (String) in[0];
             if (StreamSettings.APP_AUDIO.equals(device)) {
                 if (appAudio != null && !(Boolean) in[1]) { // this app's sound: raw PCM from the loopback capture
-                    c.addAll(List.of("-thread_queue_size", "1024", "-probesize", "32",
+                    c.addAll(List.of("-probesize", "32",
                             "-analyzeduration", "0",
                             "-f", appAudio.sample(), "-ar", String.valueOf(appAudio.rate()),
                             "-ac", String.valueOf(appAudio.channels()), "-i", appAudio.url()));
@@ -467,7 +468,7 @@ public final class FFmpegStreamEncoder implements ProgramFrameTap.Sink, StreamEn
                 }
             } else if (device != null && !(Boolean) in[1] && soundInputs.containsKey(device)) {
                 // read by its own FFmpeg (MicAudio): a device read here would hold up the picture
-                c.addAll(List.of("-thread_queue_size", "1024", "-probesize", "32", "-analyzeduration", "0",
+                c.addAll(List.of("-probesize", "32", "-analyzeduration", "0",
                         "-f", MicAudio.SAMPLE, "-ar", String.valueOf(MicAudio.RATE), "-ac", String.valueOf(MicAudio.CHANNELS),
                         "-i", soundInputs.get(device)));
                 gains.add(new double[]{(Integer) in[2] / 100.0});
@@ -475,7 +476,7 @@ public final class FFmpegStreamEncoder implements ProgramFrameTap.Sink, StreamEn
             } else if (device != null && !(Boolean) in[1]) {
                 // stamped with the real time it arrives: a device that delivers late or unevenly (some laptop
                 // microphones) then gets silence for the missing moments instead of holding up the whole mix
-                c.addAll(List.of("-thread_queue_size", "1024", "-use_wallclock_as_timestamps", "1"));
+                c.addAll(List.of("-use_wallclock_as_timestamps", "1"));
                 c.addAll(FFmpeg.audioInput(device, 50)); // DirectShow on Windows, AVFoundation on a Mac
                 gains.add(new double[]{(Integer) in[2] / 100.0});
                 names.add(inputNames[n]);
