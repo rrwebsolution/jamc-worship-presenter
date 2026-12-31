@@ -375,9 +375,13 @@ public final class ProgramOutput {
         }
         // lyrics to lyrics in the same scene: the lyrics transition chosen in Settings (Smooth Fade / Spotify-style)
         LyricsTransitionSettings lyricsFx = cameraSwitch ? null : lyricsTransition(shown, next);
+        // a PowerPoint slide coming in uses the transition its file gives it
+        com.jamc.worship.model.Slide deckSlide = next.content() == shown.content() || next.content() == null ? null : next.content().slide();
+        Transition own = deckSlide == null ? null : Transition.parse(deckSlide.getTransition(), null);
         Transition kind = cameraSwitch ? (cameraFadeMs > 0 ? Transition.CROSSFADE : Transition.CUT)
-                : lyricsFx != null ? Transition.CROSSFADE : transition;
-        int ms = cameraSwitch ? cameraFadeMs : lyricsFx != null ? lyricsFx.durationMs() : durationMs;
+                : lyricsFx != null ? Transition.CROSSFADE : own != null ? own : transition;
+        int ms = cameraSwitch ? cameraFadeMs : lyricsFx != null ? lyricsFx.durationMs()
+                : own != null ? deckSlide.getTransitionMs() : durationMs;
         boolean animate = allowAnimation && kind != Transition.CUT && ms > 0;
         // NEXT pressed while the lyrics are still scrolling: continue from where the cards are now, no jump
         LyricsReel.Pose carry = null;

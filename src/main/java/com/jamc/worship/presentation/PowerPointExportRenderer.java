@@ -124,6 +124,45 @@ public final class PowerPointExportRenderer implements PresentationRenderer {
         }
     }
 
+    private static final String CONVERT = """
+            param([string]$ProgId, [string]$Source, [string]$Target)
+            $ErrorActionPreference = 'Stop'
+            $app = $null; $pres = $null
+            try {
+              $app = New-Object -ComObject $ProgId
+              $pres = $app.Presentations.Open($Source, -1, 0, 0)
+              $pres.SaveCopyAs($Target, 24)
+            } finally {
+              if ($pres -ne $null) { try { $pres.Close() } catch {} }
+              if ($app -ne $null) {
+                try { if ($app.Presentations.Count -eq 0) { $app.Quit() } } catch {}
+                [void][Runtime.InteropServices.Marshal]::ReleaseComObject($app)
+              }
+            }
+            """;
+
+    @Override
+    public boolean saveAsPptx(Path source, Path target) throws IOException {
+        Path script = Files.createTempFile("jamc-pptconvert", ".ps1");
+        Process process = null;
+        try {
+            Files.writeString(script, CONVERT, StandardCharsets.UTF_8);
+            process = new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                    "-File", script.toString(), "-ProgId", progId, "-Source", source.toAbsolutePath().toString(),
+                    "-Target", target.toAbsolutePath().toString()).redirectErrorStream(true)
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+            return process.waitFor(OPEN_TIMEOUT_S, TimeUnit.SECONDS) && Files.isRegularFile(target) && Files.size(target) > 0;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        } finally {
+            if (process != null && process.isAlive()) {
+                process.destroyForcibly();
+            }
+            Files.deleteIfExists(script);
+        }
+    }
+
     @Override
     public Document open(Path source) throws IOException {
         Path work = Files.createTempDirectory("jamc-pptexport");

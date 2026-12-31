@@ -35,7 +35,7 @@ import java.util.TreeSet;
  * Renders .pptx and .ppt with Apache POI's Java2D slide drawing.
  *
  * <p>POI draws text, shapes, pictures, tables, gradients and master backgrounds well, but it is not
- * PowerPoint: animations are not played, charts and SmartArt may be simplified, video shows its
+ * PowerPoint: charts and SmartArt may be simplified, video shows its
  * poster frame, and fonts that are not installed are substituted. Those cases are reported as
  * warnings per slide. A shape that POI fails to draw is skipped (and reported) instead of failing
  * the whole slide.
@@ -145,12 +145,6 @@ public final class PoiPresentationRenderer implements PresentationRenderer {
         private void inspect(Slide<?, ?> slide, Set<String> out) {
             if (slide instanceof XSLFSlide x) {
                 String xml = x.getXmlObject().xmlText();
-                if (xml.contains("<p:timing") || xml.contains(":timing>")) {
-                    out.add("Animations are not played: every object is shown at once.");
-                }
-                if (xml.contains("<p:transition") || xml.contains(":transition>")) {
-                    out.add("The slide transition is replaced by the app's own transition.");
-                }
                 if (xml.contains("videoFile") || xml.contains("audioFile") || xml.contains("p14:media")) {
                     out.add("Embedded video or audio does not play; its preview image is shown.");
                 }

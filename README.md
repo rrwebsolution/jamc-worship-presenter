@@ -183,8 +183,14 @@ schedule shows its slides in the bottom strip.
 | Renderer | When | Fidelity |
 |----------|------|----------|
 | Microsoft PowerPoint | used automatically if PowerPoint is installed | exact (PowerPoint exports each slide) |
-| Built-in (Apache POI) | everywhere else | text, shapes, pictures, tables and backgrounds; animations are not played, charts/SmartArt may be simplified, missing fonts are substituted, video shows its poster |
+| Built-in (Apache POI) | everywhere else | text, shapes, pictures, tables and backgrounds; charts/SmartArt may be simplified, missing fonts are substituted, video shows its poster |
 | Slide images | import a folder of slides exported from PowerPoint as PNG/JPG | exact |
+
+The file's own **animations** play on Program: ← / → (NEXT / PREV) go click by click, as in PowerPoint, before
+the slide changes. At import every animated object becomes a transparent layer (`animations\` in the cache,
+`presentation/anim`), so PowerPoint is not needed while live. Not played: color / font changes, effects
+started by clicking an object, and letter-by-letter text (the whole text moves at once). Slide transitions use
+the nearest LiveCat transition. Presentations imported before this need one **Refresh Presentation**.
 
 What may look different is listed per slide (*Details* in the presentation header) and in the log. The
 original file is never modified or deleted; if it changes, the app offers **Refresh Presentation**, and if

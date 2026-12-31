@@ -468,6 +468,11 @@ public class PresentationLibraryPanel extends JPanel {
                 }
 
                 @Override
+                public void preparingAnimations(int percent) {
+                    publish(percent);
+                }
+
+                @Override
                 public boolean isCancelled() {
                     return cancelRequested;
                 }
@@ -490,6 +495,9 @@ public class PresentationLibraryPanel extends JPanel {
                         importListener.importStarted(existing != null ? existing.name() : start.name(), total,
                                 start.renderer(), existing == null ? null : existing.id());
                     }
+                } else if (c instanceof Integer percent) {
+                    progressBar.setString(percent + "%");
+                    progressDetail.setText("Preparing the PowerPoint animations…");
                 } else if (c instanceof PresentationSlide slide) {
                     done = slide.number();
                     progressBar.setValue(done);

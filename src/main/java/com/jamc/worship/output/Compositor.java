@@ -382,7 +382,12 @@ public final class Compositor {
                         // Live video background: drawn every frame, never cached.
                         renderer.paintBackground(g, rect, style, true);
                     } else {
-                        g.drawImage(layer(content, pw, ph, false), 0, 0, null);
+                        BufferedImage moving = animated(content);
+                        if (moving != null) {
+                            drawFit(g, moving, new Rectangle(0, 0, pw, ph), FitMode.FILL, 1f);
+                        } else {
+                            g.drawImage(layer(content, pw, ph, false), 0, 0, null);
+                        }
                     }
                 }
             }
@@ -739,7 +744,9 @@ public final class Compositor {
         SourceConfig c = s.getConfig();
         FitMode fit = c.fit == null ? FitMode.FIT : c.fit;
         String image = null;
+        BufferedImage moving = null; // a slide with PowerPoint animations: as it is at this moment
         if (takesContent) {
+            moving = animated(content);
             StyleOverrides o = content.slide().getOverrides();
             image = o == null ? null : o.backgroundValue;
             if (!c.isDynamicPresentation() && c.presentationId != null) {
@@ -748,11 +755,12 @@ public final class Compositor {
         } else if (c.presentationId != null) {
             // a SPECIFIC presentation keeps its last sent slide while another presentation is clicked
             LiveContent last = c.isDynamicPresentation() ? null : lastPresentationSlide.get(c.presentationId);
+            moving = animated(last);
             StyleOverrides o = last == null ? null : last.slide().getOverrides();
             image = o != null && o.backgroundValue != null ? o.backgroundValue
                     : Rendering.presentations().slideImage(c.presentationId, c.slideIndex == null ? 0 : c.slideIndex);
         }
-        BufferedImage img = image == null ? null : renderer.images().get(image);
+        BufferedImage img = moving != null ? moving : image == null ? null : renderer.images().get(image);
         if (img != null) {
             drawFit(g, img, rect, fit, opacity(c));
             return;
@@ -784,6 +792,12 @@ public final class Compositor {
             g2.drawString(hint, rect.x + (rect.width - hm.stringWidth(hint)) / 2, y + hm.getHeight() + 4);
         }
         g2.dispose();
+    }
+
+    /** The present moment of an animated PowerPoint slide; null for other content and in scene thumbnails. */
+    private BufferedImage animated(LiveContent content) {
+        var run = stillVideos || content == null || content.slide() == null ? null : content.slide().getAnimation();
+        return run == null ? null : run.frame();
     }
 
     /** Slide background or slide text rendered once per content and size. */

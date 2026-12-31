@@ -42,6 +42,9 @@ public class Slide {
         s.presentationIndex = presentationIndex;
         s.songId = songId;
         s.bible = bible;
+        s.animation = animation;
+        s.transition = transition;
+        s.transitionMs = transitionMs;
         return s;
     }
 
@@ -50,6 +53,21 @@ public class Slide {
 
     public boolean isBible() { return bible; }
     public void setBible(boolean bible) { this.bible = bible; }
+
+    /** An animated PowerPoint slide: where its animation is. Shared by all copies, so Preview and Program move together. */
+    private com.jamc.worship.presentation.anim.AnimationRun animation;
+    /** The PowerPoint file's own transition into this slide (a Transition name), or null for Program's. */
+    private String transition;
+    private int transitionMs;
+
+    public com.jamc.worship.presentation.anim.AnimationRun getAnimation() { return animation; }
+    public void setAnimation(com.jamc.worship.presentation.anim.AnimationRun animation) { this.animation = animation; }
+    public String getTransition() { return transition; }
+    public int getTransitionMs() { return transitionMs; }
+    public void setTransition(String transition, int ms) {
+        this.transition = transition;
+        this.transitionMs = ms;
+    }
 
     /** Resolves this slide's final look on top of {@code base}. */
     public SlideStyle styleOver(SlideStyle base) {

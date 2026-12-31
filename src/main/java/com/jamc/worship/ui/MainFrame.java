@@ -289,6 +289,8 @@ public class MainFrame extends JFrame {
     private final ActionOrderPanel actionOrder;
     /** Slide object that was last sent to Program from the strip (to find it again after reordering). */
     private Slide takenSlide;
+    /** The live slide was clicked again: the next TAKE plays its PowerPoint animations from the start. */
+    private boolean restartAnimation;
 
     public MainFrame(AppContext context) {
         super(BrandingManager.DEFAULT_NAME);
@@ -2450,6 +2452,10 @@ public class MainFrame extends JFrame {
         slide.setOverrides(o);
         slide.setThumbnail(s.thumbnail().toString());
         slide.setCoversBackground(true); // a PowerPoint slide is full-screen: the global video keeps running under it
+        if (s.animation() != null) {
+            slide.setAnimation(new com.jamc.worship.presentation.anim.AnimationRun(s.animation()));
+        }
+        slide.setTransition(s.transition(), s.transitionMs());
         slide.setPresentation(presentationId, index); // a scene's Presentation source shows it in its own box instead
         return slide;
     }
@@ -2463,6 +2469,9 @@ public class MainFrame extends JFrame {
         List<Slide> slides = thumbnails.getSlides();
         if (index >= 0 && index < slides.size() && slides.get(index).getOverrides() != null) {
             Rendering.renderer().images().get(slides.get(index).getOverrides().backgroundValue);
+            if (slides.get(index).getAnimation() != null) {
+                slides.get(index).getAnimation().preload();
+            }
         }
     }
 
@@ -3158,10 +3167,18 @@ public class MainFrame extends JFrame {
                     return presentationTo(0);
                 }
                 case PRESENTATION_PREVIOUS -> {
-                    return presentationTo(presentationStepBase() - 1); // from the LIVE slide, like the keyboard
+                    if (stepAnimation(false)) {
+                        return null;
+                    }
+                    int liveBefore = thumbnails.getLiveIndex();
+                    String refused = presentationTo(presentationStepBase() - 1); // from the LIVE slide, like the keyboard
+                    if (refused == null && thumbnails.getLiveIndex() < liveBefore) {
+                        showLiveSlideComplete();
+                    }
+                    return refused;
                 }
                 case PRESENTATION_NEXT -> {
-                    return presentationTo(presentationStepBase() + 1);
+                    return stepAnimation(true) ? null : presentationTo(presentationStepBase() + 1);
                 }
                 case PRESENTATION_LAST -> {
                     return presentationTo(thumbnails.getSlides().size() - 1);
@@ -3340,7 +3357,34 @@ public class MainFrame extends JFrame {
                 ? live : thumbnails.getSelectedIndex();
     }
 
+    /**
+     * NEXT / PREVIOUS while an animated PowerPoint slide is live: its next click plays (or the last one is taken back)
+     * before the slide itself changes, as in PowerPoint. False when the slide has nothing left in that direction.
+     */
+    private boolean stepAnimation(boolean next) {
+        var run = stripSource != StripSource.PRESENTATION || takenSlide == null || takenContent == null
+                || program.content() != takenContent || thumbnails.getLiveIndex() < 0 ? null : takenSlide.getAnimation();
+        if (run == null || (separatePresentation() && thumbnails.getSelectedIndex() != thumbnails.getLiveIndex())) {
+            return false;
+        }
+        if (!(next ? run.next() : run.previous())) {
+            return false;
+        }
+        statusBar.showMessage("Slide " + (thumbnails.getLiveIndex() + 1) + ": animation " + run.step() + " of " + run.clicks());
+        return true;
+    }
+
+    /** Going back to a slide shows it complete, as PowerPoint does. */
+    private void showLiveSlideComplete() {
+        if (takenSlide != null && takenSlide.getAnimation() != null && program.content() == takenContent) {
+            takenSlide.getAnimation().toEnd();
+        }
+    }
+
     private void stepSlide(boolean next) {
+        if (stepAnimation(next)) {
+            return;
+        }
         int before = thumbnails.getSelectedIndex();
         boolean presentation = stripSource == StripSource.PRESENTATION;
         suppressAutoTake = presentation; // below, once: the strip's own click rule would send it live twice
@@ -3366,6 +3410,9 @@ public class MainFrame extends JFrame {
             previewSelectedPresentationSlide();
             if (moved && !separatePresentation()) {
                 take(false); // content only: Program's scene (camera, logo...) stays
+                if (!next) {
+                    showLiveSlideComplete();
+                }
             }
         }
     }
@@ -4166,6 +4213,9 @@ public class MainFrame extends JFrame {
     private void setPreview(Slide slide, SlideStyle style, String title) {
         presentationPicked = false;
         previewSlide = slide;
+        if (slide != null && slide.getAnimation() != null && !(slide == takenSlide && program.content() == takenContent)) {
+            slide.getAnimation().restart(0); // Preview shows how it will start
+        }
         previewStyle = style;
         previewTitle = title;
         previewVideoPath = null;
@@ -4251,6 +4301,7 @@ public class MainFrame extends JFrame {
     private void take() {
         if (presentationPicked && stripSource == StripSource.PRESENTATION && !separatePresentation()) {
             previewSelectedPresentationSlide(); // the slide just clicked goes to Preview and Program together
+            restartAnimation = true; // also when it is the live slide: clicked again, it starts again
         }
         take(true);
     }
@@ -4288,6 +4339,8 @@ public class MainFrame extends JFrame {
             // the saved version of the live scene was sent to Preview: a content TAKE (NEXT slide, lyrics click) brings it too
             scene = pendingScene;
         }
+        boolean startAnimation = restartAnimation || previewSlide != takenSlide || program.content() != takenContent;
+        restartAnimation = false;
         LiveContent taken = null;
         if (previewVideoPath != null) {
             taken = LiveContent.video(previewVideoPath, previewTitle);
@@ -4315,6 +4368,9 @@ public class MainFrame extends JFrame {
             taken = content;
         }
         program.take(taken, scene);
+        if (startAnimation && taken != null && taken.slide().getAnimation() != null) {
+            taken.slide().getAnimation().restart(program.activeDurationMs()); // what plays by itself waits for the transition
+        }
         warnIfLyricsHidden(taken, program.scene(), "Program");
         // IMAGE SLIDESHOWS follow Preview at TAKE (each in its own layer, nothing else is rebuilt)
         slideshows.take();

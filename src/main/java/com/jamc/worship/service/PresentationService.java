@@ -4,6 +4,7 @@ import com.jamc.worship.model.Presentation;
 import com.jamc.worship.presentation.PowerPointExportRenderer;
 import com.jamc.worship.presentation.PresentationRenderer;
 import com.jamc.worship.presentation.PresentationRenderers;
+import com.jamc.worship.presentation.anim.SlideLayers;
 import com.jamc.worship.repository.PresentationRepository;
 import com.jamc.worship.util.Json;
 import org.slf4j.Logger;
@@ -40,6 +41,7 @@ import java.util.stream.Stream;
  *     presentation.json        name, source, renderer, slide titles and warnings
  *     slides/slide-001.png     1920x1080, letterboxed: what Program and the projector show
  *     thumbnails/slide-001.png 320x180: what the slide strips show
+ *     animations/slide-001.json and .png layers: only for slides that move
  * </pre>
  *
  * The original file is only read, never changed, moved or deleted. A refresh renders into a new
@@ -54,6 +56,7 @@ public class PresentationService {
     public static final int THUMB_WIDTH = 320;
     public static final int THUMB_HEIGHT = 180;
     private static final String MANIFEST = "presentation.json";
+    private static final String ANIMATIONS = "animations";
 
     /** Receives progress from a running import. Called on the import thread. */
     public interface Progress {
@@ -61,13 +64,23 @@ public class PresentationService {
 
         void slideReady(PresentationSlide slide);
 
+        /** The slides are ready; their animations are being prepared (0..100). */
+        default void preparingAnimations(int percent) {
+        }
+
         default boolean isCancelled() {
             return false;
         }
     }
 
-    /** One cached slide. Paths are absolute. */
-    public record PresentationSlide(int number, String title, Path image, Path thumbnail, List<String> warnings) {
+    /**
+     * One cached slide. Paths are absolute.
+     *
+     * @param animation  the slide's prepared animations, or null
+     * @param transition the PowerPoint file's transition into this slide (a Transition name), or null
+     */
+    public record PresentationSlide(int number, String title, Path image, Path thumbnail, List<String> warnings,
+                                    Path animation, String transition, int transitionMs) {
         public String label() {
             return title == null || title.isBlank() ? "Slide " + number : title;
         }
@@ -78,7 +91,7 @@ public class PresentationService {
                            long sourceModified, String renderedAt, List<SlideEntry> slides) {
     }
 
-    public record SlideEntry(int number, String title, List<String> warnings) {
+    public record SlideEntry(int number, String title, List<String> warnings, String transition, Integer transitionMs) {
     }
 
     /** Whether the original file still matches the cached slides. */
@@ -163,9 +176,11 @@ public class PresentationService {
         List<PresentationSlide> out = new ArrayList<>();
         int count = m != null ? m.slides().size() : p.slideCount();
         for (int i = 0; i < count; i++) {
-            SlideEntry e = m != null ? m.slides().get(i) : new SlideEntry(i + 1, null, List.of());
+            SlideEntry e = m != null ? m.slides().get(i) : new SlideEntry(i + 1, null, List.of(), null, null);
+            Path animation = animationPath(dir, e.number());
             out.add(new PresentationSlide(e.number(), e.title(), slidePath(dir, e.number()), thumbPath(dir, e.number()),
-                    e.warnings() == null ? List.of() : e.warnings()));
+                    e.warnings() == null ? List.of() : e.warnings(), Files.isRegularFile(animation) ? animation : null,
+                    e.transition(), e.transitionMs() == null ? 0 : e.transitionMs()));
         }
         return out;
     }
@@ -288,14 +303,66 @@ public class PresentationService {
                 if (!warnings.isEmpty()) {
                     log.info("Slide {} of {}: {}", i + 1, source.getFileName(), String.join(" ", warnings));
                 }
-                entries.add(new SlideEntry(i + 1, title, List.copyOf(warnings)));
-                progress.slideReady(new PresentationSlide(i + 1, title, image, thumb, List.copyOf(warnings)));
+                entries.add(new SlideEntry(i + 1, title, List.copyOf(warnings), null, null));
+                progress.slideReady(new PresentationSlide(i + 1, title, image, thumb, List.copyOf(warnings), null, null, 0));
             }
         }
-        Manifest m = new Manifest(1, name, source.toString(), renderer.name(), entries.size(), stamp.size, stamp.modified,
+        prepareAnimations(renderer, source, dir, entries, progress);
+        Manifest m = new Manifest(2, name, source.toString(), renderer.name(), entries.size(), stamp.size, stamp.modified,
                 LocalDateTime.now().toString(), entries);
         Files.writeString(dir.resolve(MANIFEST), Json.write(m), StandardCharsets.UTF_8);
         return m;
+    }
+
+    /**
+     * The PowerPoint file's own animations and transitions. Never stops an import: when something in them cannot be
+     * prepared the slides stay still pictures, with a note for the operator.
+     */
+    private static void prepareAnimations(PresentationRenderer renderer, Path source, Path dir, List<SlideEntry> entries,
+                                          Progress progress) {
+        String file = source.getFileName().toString().toLowerCase(Locale.ROOT);
+        if (Files.isDirectory(source)) {
+            return;
+        }
+        Path converted = null;
+        Path folder = dir.resolve(ANIMATIONS);
+        try {
+            Path pptx = source;
+            if (file.endsWith(".ppt") || file.endsWith(".pps")) {
+                converted = dir.resolve("converted.pptx");
+                if (!renderer.saveAsPptx(source, converted)) {
+                    return;
+                }
+                pptx = converted;
+            }
+            var motion = SlideLayers.create(pptx, renderer, folder, SLIDE_WIDTH, SLIDE_HEIGHT, progress::preparingAnimations,
+                    progress::isCancelled);
+            motion.forEach((index, m) -> {
+                if (index < entries.size()) {
+                    SlideEntry e = entries.get(index);
+                    List<String> warnings = new ArrayList<>(e.warnings());
+                    if (!m.notPlayed().isEmpty()) {
+                        warnings.add("Not played: " + String.join(", ", m.notPlayed()) + ".");
+                    }
+                    entries.set(index, new SlideEntry(e.number(), e.title(), List.copyOf(warnings), m.transition(), m.transitionMs()));
+                }
+            });
+            log.info("{}: {} slide(s) with animations", source.getFileName(),
+                    motion.values().stream().filter(m -> m.animation() != null).count());
+        } catch (CancellationException e) {
+            throw e;
+        } catch (IOException | RuntimeException | OutOfMemoryError e) {
+            log.warn("The animations of {} could not be prepared", source, e);
+            deleteQuietly(folder);
+            SlideEntry first = entries.getFirst();
+            List<String> warnings = new ArrayList<>(first.warnings());
+            warnings.add("The animations of this presentation could not be prepared: every object is shown at once.");
+            entries.set(0, new SlideEntry(first.number(), first.title(), List.copyOf(warnings), first.transition(), first.transitionMs()));
+        } finally {
+            if (converted != null) {
+                deleteQuietly(converted);
+            }
+        }
     }
 
     /** Scales {@code img} into a {@code w}x{@code h} frame, centered on black (letterbox / pillarbox). */
@@ -343,6 +410,10 @@ public class PresentationService {
 
     private static Path slidePath(Path dir, int number) {
         return dir.resolve("slides").resolve("slide-%03d.png".formatted(number));
+    }
+
+    private static Path animationPath(Path dir, int number) {
+        return dir.resolve(ANIMATIONS).resolve("slide-%03d.json".formatted(number));
     }
 
     private static Path thumbPath(Path dir, int number) {

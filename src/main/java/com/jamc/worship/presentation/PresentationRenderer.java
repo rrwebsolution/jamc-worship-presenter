@@ -30,6 +30,13 @@ public interface PresentationRenderer {
     /** Opens the presentation. The caller closes the document. */
     Document open(Path source) throws IOException;
 
+    /**
+     * Saves an old .ppt as {@code target} (.pptx), whose animations can be read. False when this renderer cannot.
+     */
+    default boolean saveAsPptx(Path source, Path target) throws IOException {
+        return false;
+    }
+
     /** An opened presentation. Slides are numbered from 0. */
     interface Document extends AutoCloseable {
 
